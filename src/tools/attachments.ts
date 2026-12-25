@@ -54,6 +54,7 @@ export const attachmentTools: ToolDefinition[] = [
       "Uploads a file to an invoice or expense (POST /api/attachments/{evidence}/{documentId}, multipart/form-data, max 10 MB). " +
       "Allowed types: PDF, PNG, JPEG, CSV, XLSX, ODS. A file whose name already exists (case-insensitive) replaces that attachment, so confirm: true is required. Limited to 3 req/s.",
     endpoint: "POST /api/attachments/{evidence}/{documentId}",
+    annotations: { destructiveHint: true },
     inputSchema: {
       evidence: z.enum(["invoices", "expenses"]).describe("invoices or expenses."),
       documentId: z.string().min(1),

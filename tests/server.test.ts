@@ -30,6 +30,26 @@ describe("tool registry", () => {
     expect(WRITE_NAMES.length).toBe(19);
     expect(DESTRUCTIVE_NAMES).toEqual(["kros_invoice_send"]);
   });
+
+  it("marks overwrite-capable write tools with destructiveHint", () => {
+    const overwrite = [
+      "kros_invoice_create",
+      "kros_invoices_batch",
+      "kros_proforma_invoice_create",
+      "kros_proforma_invoices_batch",
+      "kros_received_order_create",
+      "kros_received_orders_batch",
+      "kros_delivery_notes_batch",
+      "kros_expense_update",
+      "kros_attachment_upload",
+    ];
+    for (const name of overwrite) {
+      const tool = ALL_TOOLS.find((t) => t.name === name);
+      expect(tool?.annotations.destructiveHint).toBe(true);
+    }
+    expect(ALL_TOOLS.find((t) => t.name === "kros_delivery_note_create")?.annotations.destructiveHint).toBe(false);
+    expect(ALL_TOOLS.find((t) => t.name === "kros_expense_create")?.annotations.destructiveHint).toBe(false);
+  });
 });
 
 describe("MCP server", () => {

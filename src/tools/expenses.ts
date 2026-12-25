@@ -92,7 +92,7 @@ export const expenseTools: ToolDefinition[] = [
     description:
       "Replaces the content of an existing expense (PUT /api/expenses/{id}). documentType cannot change. This is a full overwrite, so confirm: true is required. Validation failures return 422; a locked document returns 409.",
     endpoint: "PUT /api/expenses/{id}",
-    annotations: { idempotentHint: true },
+    annotations: { destructiveHint: true, idempotentHint: true },
     inputSchema: { id: uuidId("Expense Guid."), data: documentData, confirm: confirmFlag },
     handler: async (args, client) => {
       requireConfirm(args, "kros_expense_update");

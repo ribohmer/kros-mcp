@@ -8,7 +8,11 @@ import { DEFAULT_BASE_URL, KrosClient } from "./client.js";
 import { createServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
 import { policyFromEnv } from "./tools/registry.js";
 
-export const MAX_REQUEST_BODY_BYTES = 1_048_576;
+/**
+ * JSON body cap for POST /mcp. A 10 MB KROS attachment is ~13.33 MiB as base64;
+ * 16 MiB leaves room for the JSON-RPC envelope while still bounding memory.
+ */
+export const MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
 export const HTTP_CREDENTIALS_HINT = "Send it as the X-KROS-API-Token request header.";
 
 const HEADER_API_TOKEN = "x-kros-api-token";
@@ -102,15 +106,62 @@ function requestPath(req: IncomingMessage): string {
   }
 }
 
+function payloadTooLargeMessage(): string {
+  return `Payload Too Large: Request body must not exceed ${MAX_REQUEST_BODY_BYTES} bytes`;
+}
+
+/** Streams the request body, counting bytes and destroying the socket on overflow. */
+async function readLimitedBody(
+  req: IncomingMessage,
+  maxBytes: number,
+): Promise<{ tooLarge: true } | { tooLarge: false; text: string }> {
+  const contentLength = Number(req.headers["content-length"]);
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    req.resume();
+    return { tooLarge: true };
+  }
+
+  const chunks: Buffer[] = [];
+  let received = 0;
+  try {
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      received += buf.byteLength;
+      if (received > maxBytes) {
+        req.pause();
+        return { tooLarge: true };
+      }
+      chunks.push(buf);
+    }
+  } catch (err) {
+    req.destroy();
+    throw err;
+  }
+  return { tooLarge: false, text: Buffer.concat(chunks, received).toString("utf8") };
+}
+
 async function handleMcpPost(
   req: IncomingMessage,
   res: ServerResponse,
   options: Required<Pick<HttpServerOptions, "fetch">> & HttpServerOptions,
   baseUrl: string,
 ): Promise<void> {
-  const contentLength = Number(req.headers["content-length"]);
-  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BODY_BYTES) {
-    jsonRpcError(res, 413, `Payload Too Large: Request body must not exceed ${MAX_REQUEST_BODY_BYTES} bytes`);
+  let parsedBody: unknown;
+  try {
+    const body = await readLimitedBody(req, MAX_REQUEST_BODY_BYTES);
+    if (body.tooLarge) {
+      if (!res.headersSent) jsonRpcError(res, 413, payloadTooLargeMessage());
+      req.destroy();
+      return;
+    }
+    try {
+      parsedBody = body.text.trim() ? JSON.parse(body.text) : undefined;
+    } catch {
+      jsonRpcError(res, 400, "Parse error: Invalid JSON");
+      return;
+    }
+  } catch {
+    if (!res.headersSent) jsonRpcError(res, 400, "Invalid request body");
     return;
   }
 
@@ -135,7 +186,7 @@ async function handleMcpPost(
 
   try {
     await server.connect(transport);
-    await transport.handleRequest(req, res);
+    await transport.handleRequest(req, res, parsedBody);
   } catch (err) {
     console.error("Error handling MCP request");
     if (!res.headersSent) {

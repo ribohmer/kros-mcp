@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { KrosClient, buildQueryString, pathSegment } from "../src/client.js";
+import { KrosClient, MAX_BINARY_RESPONSE_BYTES, buildQueryString, pathSegment } from "../src/client.js";
 import { KrosApiError, KrosConfigError, extractApiMessage, statusHint } from "../src/errors.js";
 
 const ENV = { KROS_API_TOKEN: "tok", NODE_ENV: "test" };
@@ -46,6 +46,30 @@ describe("KrosClient errors", () => {
     const payload = await client.getBinary("/api/invoices/1/reports/17");
     expect(payload.bytes.equals(pdf)).toBe(true);
     expect(payload.contentType).toBe("application/pdf");
+  });
+
+  it("rejects a binary response whose Content-Length exceeds the memory cap", async () => {
+    const client = new KrosClient({
+      env: ENV,
+      fetch: (async () =>
+        new Response(Buffer.from("%PDF"), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Length": String(MAX_BINARY_RESPONSE_BYTES + 1),
+          },
+        })) as typeof fetch,
+    });
+    await expect(client.getBinary("/api/invoices/1/reports/17")).rejects.toThrow(/exceeds the .* byte limit/);
+  });
+
+  it("rejects a binary response whose streamed bytes exceed the memory cap", async () => {
+    const oversized = Buffer.alloc(MAX_BINARY_RESPONSE_BYTES + 1, 1);
+    const client = new KrosClient({
+      env: ENV,
+      fetch: (async () => new Response(oversized, { status: 200, headers: { "Content-Type": "application/pdf" } })) as typeof fetch,
+    });
+    await expect(client.getBinary("/api/invoices/1/reports/17")).rejects.toThrow(/exceeds the .* byte limit/);
   });
 });
 

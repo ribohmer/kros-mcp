@@ -57,27 +57,87 @@ export const requestOptions = z
     send: z
       .boolean()
       .optional()
-      .describe("When true, KROS sends the saved invoice. This is irreversible and requires confirm: true."),
+      .describe(
+        "When true, KROS sends the saved invoice. This is irreversible and requires destructive mode plus confirm: true.",
+      ),
   })
   .catchall(z.unknown())
   .optional()
   .describe("Optional request options from the KROS OpenAPI (for example send).");
 
+/** Lowercase and strip `_`/`-` so DocumentNumber, document_number and DOCUMENTNUMBER compare equal. */
+export function normalizeKey(key: string): string {
+  return key.replace(/[_-]/g, "").toLowerCase();
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+function findNormalizedEntry(
+  value: unknown,
+  canonical: string,
+): { key: string; value: unknown } | undefined {
+  const record = asRecord(value);
+  if (!record) return undefined;
+  const want = normalizeKey(canonical);
+  for (const [key, entry] of Object.entries(record)) {
+    if (normalizeKey(key) === want) return { key, value: entry };
+  }
+  return undefined;
+}
+
+function documentItems(data: unknown): unknown[] {
+  if (data === undefined) return [];
+  return Array.isArray(data) ? data : [data];
+}
+
+function hasPresentValue(value: unknown): boolean {
+  return typeof value === "string" ? value.trim().length > 0 : value !== undefined && value !== null;
+}
+
 export function documentsHaveNumber(data: unknown): boolean {
-  const items = Array.isArray(data) ? data : [data];
-  return items.some((item) => {
-    if (!item || typeof item !== "object") return false;
-    const n = (item as { documentNumber?: unknown }).documentNumber;
-    return typeof n === "string" ? n.trim().length > 0 : n !== undefined && n !== null;
+  return documentItems(data).some((item) => {
+    const found = findNormalizedEntry(item, "documentNumber");
+    return found !== undefined && hasPresentValue(found.value);
   });
 }
 
 export function wantsSend(options: unknown): boolean {
-  return Boolean(options && typeof options === "object" && (options as { send?: unknown }).send === true);
+  return findNormalizedEntry(options, "send")?.value === true;
+}
+
+/**
+ * Reject alternate spellings of security-sensitive keys so they cannot skip the
+ * confirm gate and still be forwarded to KROS under a name the gate missed.
+ */
+export function rejectNonCanonicalSecurityKeys(args: Record<string, unknown>): void {
+  for (const item of documentItems(args.data)) {
+    const record = asRecord(item);
+    if (!record) continue;
+    for (const key of Object.keys(record)) {
+      if (normalizeKey(key) === "documentnumber" && key !== "documentNumber") {
+        throw new KrosConfigError(
+          `Invalid document key ${JSON.stringify(key)}: use camelCase "documentNumber". Overwrite still requires confirm: true.`,
+        );
+      }
+    }
+  }
+  const options = asRecord(args.options);
+  if (!options) return;
+  for (const key of Object.keys(options)) {
+    if (normalizeKey(key) === "send" && key !== "send") {
+      throw new KrosConfigError(
+        `Invalid options key ${JSON.stringify(key)}: use camelCase "send". Sending still requires confirm: true.`,
+      );
+    }
+  }
 }
 
 /** Overwrite or send-on-save requires confirm: true before any HTTP call. */
 export function requireConfirmIfOverwrite(args: Record<string, unknown>, action: string): void {
+  rejectNonCanonicalSecurityKeys(args);
   if (documentsHaveNumber(args.data) || wantsSend(args.options)) {
     requireConfirm(args, action);
   }
