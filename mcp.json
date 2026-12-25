@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "kros": {
+      "type": "http",
+      "url": "https://kros-mcp.rbh.sk/mcp",
+      "headers": {
+        "X-KROS-API-Token": "${KROS_API_TOKEN}",
+        "X-KROS-Allow-Write": "${KROS_ALLOW_WRITE}",
+        "X-KROS-Allow-Destructive": "${KROS_ALLOW_DESTRUCTIVE}"
+      }
+    }
+  }
+}
