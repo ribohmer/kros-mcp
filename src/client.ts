@@ -2,6 +2,11 @@ import { KrosApiError, KrosConfigError, formatApiError } from "./errors.js";
 
 export const DEFAULT_BASE_URL = "https://api-economy.kros.sk";
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+/** Upper bound on a downloaded PDF, XML or attachment so a huge response cannot exhaust memory. */
+export const MAX_BINARY_RESPONSE_BYTES = 25 * 1024 * 1024;
+
+const truthyFlag = (v: string | undefined) =>
+  v !== undefined && ["1", "true", "yes", "on"].includes(v.trim().toLowerCase());
 
 export type QueryScalar = string | number | boolean;
 export type QueryValue = QueryScalar | QueryScalar[] | undefined | null;
@@ -107,6 +112,11 @@ export class KrosClient {
     return token;
   }
 
+  /** True when this client's env/headers enable both writes and destructive actions. */
+  allowsDestructive(): boolean {
+    return truthyFlag(this.env.KROS_ALLOW_WRITE) && truthyFlag(this.env.KROS_ALLOW_DESTRUCTIVE);
+  }
+
   buildRequest(options: RequestOptions): { url: string; init: RequestInit } {
     const method = options.method ?? "GET";
     if (!options.path.startsWith("/api/")) {
@@ -171,6 +181,45 @@ export class KrosClient {
     return body as T;
   }
 
+  private throwIfBinaryTooLarge(method: string, path: string, size: number): never {
+    throw new KrosApiError(
+      `Binary response for ${method} ${path} exceeds the ${MAX_BINARY_RESPONSE_BYTES} byte limit (${size} bytes).`,
+      { status: 0, method, path },
+    );
+  }
+
+  private async readBinaryLimited(response: Response, method: string, path: string): Promise<Buffer> {
+    const declared = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > MAX_BINARY_RESPONSE_BYTES) {
+      this.throwIfBinaryTooLarge(method, path, declared);
+    }
+    if (!response.body) {
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.byteLength > MAX_BINARY_RESPONSE_BYTES) {
+        this.throwIfBinaryTooLarge(method, path, bytes.byteLength);
+      }
+      return bytes;
+    }
+    const reader = response.body.getReader();
+    const chunks: Buffer[] = [];
+    let received = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        received += value.byteLength;
+        if (received > MAX_BINARY_RESPONSE_BYTES) {
+          await reader.cancel();
+          this.throwIfBinaryTooLarge(method, path, received);
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks, received);
+  }
+
   /** Downloads a binary or text document (PDF, XML, attachment content). */
   async requestBinary(options: Omit<RequestOptions, "binary" | "body">): Promise<BinaryPayload> {
     const method = options.method ?? "GET";
@@ -179,7 +228,7 @@ export class KrosClient {
       const body = await this.parseBody(response);
       this.throwIfFailed(response, method, options.path, body);
     }
-    const bytes = Buffer.from(await response.arrayBuffer());
+    const bytes = await this.readBinaryLimited(response, method, options.path);
     return {
       bytes,
       contentType: response.headers.get("content-type")?.split(";")[0]?.trim() || "application/octet-stream",

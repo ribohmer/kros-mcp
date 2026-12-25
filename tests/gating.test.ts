@@ -69,6 +69,122 @@ describe("write and destructive gating", () => {
     expect(calls[0]!.url).toBe("https://api-economy.kros.sk/api/invoices/12/send");
   });
 
+  it.each([
+    ["DocumentNumber", { DocumentNumber: "2026001" }],
+    ["document_number", { document_number: "2026001" }],
+    ["DOCUMENTNUMBER", { DOCUMENTNUMBER: "2026001" }],
+  ] as const)("refuses invoice overwrite via alternate key %s without confirm and does not call HTTP", async (_label, extra) => {
+    const { client, calls } = recordingClient(WRITE_ENV);
+    const mcp = await connect(client, WRITE_ENV);
+    const res = await mcp.callTool({
+      name: "kros_invoice_create",
+      arguments: { data: { issueDate: "2026-01-15", vatPayerType: 1, ...extra } },
+    });
+    expect(res.isError).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses batch overwrite via DocumentNumber without confirm and does not call HTTP", async () => {
+    const { client, calls } = recordingClient(WRITE_ENV);
+    const mcp = await connect(client, WRITE_ENV);
+    const res = await mcp.callTool({
+      name: "kros_invoices_batch",
+      arguments: { data: [{ issueDate: "2026-01-15", vatPayerType: 1, DocumentNumber: "2026001" }] },
+    });
+    expect(res.isError).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses options.Send without confirm and does not call HTTP", async () => {
+    const { client, calls } = recordingClient(ALL_ENV);
+    const mcp = await connect(client, ALL_ENV);
+    const res = await mcp.callTool({
+      name: "kros_invoice_create",
+      arguments: { data: { issueDate: "2026-01-15", vatPayerType: 1 }, options: { Send: true } },
+    });
+    expect(res.isError).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses proforma overwrite via document_number without confirm", async () => {
+    const { client, calls } = recordingClient(WRITE_ENV);
+    const mcp = await connect(client, WRITE_ENV);
+    const res = await mcp.callTool({
+      name: "kros_proforma_invoice_create",
+      arguments: { data: { document_number: "2026001" } },
+    });
+    expect(res.isError).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each(["kros_invoice_create", "kros_invoices_batch"] as const)(
+    "refuses %s with options.send when only ALLOW_WRITE is set",
+    async (name) => {
+      const { client, calls } = recordingClient(WRITE_ENV);
+      const mcp = await connect(client, WRITE_ENV);
+      const data =
+        name === "kros_invoices_batch"
+          ? [{ issueDate: "2026-01-15", vatPayerType: 1 }]
+          : { issueDate: "2026-01-15", vatPayerType: 1 };
+      for (const options of [{ send: true }, { Send: true }]) {
+        const res = await mcp.callTool({
+          name,
+          arguments: { data, options, confirm: true },
+        });
+        expect(res.isError).toBe(true);
+        expect((res.content as { text: string }[])[0]!.text).toMatch(/destructive mode/i);
+      }
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it("allows invoice send-on-save only with destructive mode and confirm: true", async () => {
+    const { client, calls } = recordingClient(ALL_ENV, { status: 202, body: JSON.stringify({ requestId: "req-send" }) });
+    const mcp = await connect(client, ALL_ENV);
+    const denied = await mcp.callTool({
+      name: "kros_invoice_create",
+      arguments: { data: { issueDate: "2026-01-15", vatPayerType: 1 }, options: { send: true } },
+    });
+    expect(denied.isError).toBe(true);
+    expect(calls).toHaveLength(0);
+
+    const allowed = await mcp.callTool({
+      name: "kros_invoice_create",
+      arguments: { data: { issueDate: "2026-01-15", vatPayerType: 1 }, options: { send: true }, confirm: true },
+    });
+    expect(allowed.isError).toBeFalsy();
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({
+      data: { issueDate: "2026-01-15", vatPayerType: 1 },
+      options: { send: true },
+    });
+  });
+
+  it("uploads an attachment as multipart when confirm is true", async () => {
+    const { client, calls } = recordingClient(WRITE_ENV, { body: JSON.stringify({ id: "att-1" }) });
+    const mcp = await connect(client, WRITE_ENV);
+    const res = await mcp.callTool({
+      name: "kros_attachment_upload",
+      arguments: {
+        evidence: "expenses",
+        documentId: "11111111-1111-4111-8111-111111111111",
+        filename: "a.pdf",
+        mimeType: "application/pdf",
+        contentBase64: Buffer.from("%PDF").toString("base64"),
+        confirm: true,
+      },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(
+      "https://api-economy.kros.sk/api/attachments/expenses/11111111-1111-4111-8111-111111111111",
+    );
+    expect(calls[0]!.init.method).toBe("POST");
+    expect(calls[0]!.init.body).toBeInstanceOf(FormData);
+    const form = calls[0]!.init.body as FormData;
+    expect(form.get("file")).toBeTruthy();
+  });
+
   it("refuses expense update and attachment upload without confirm", async () => {
     const { client, calls } = recordingClient(WRITE_ENV);
     const mcp = await connect(client, WRITE_ENV);

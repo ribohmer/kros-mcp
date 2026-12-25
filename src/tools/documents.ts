@@ -140,6 +140,7 @@ export const documentTools: ToolDefinition[] = [
       `Uploads one proforma invoice (POST /api/proforma-invoices). ${ASYNC_202_NOTE} ` +
       "A documentNumber that already exists overwrites the unlocked document and requires confirm: true.",
     endpoint: "POST /api/proforma-invoices",
+    annotations: { destructiveHint: true },
     inputSchema: { data: documentData, confirm: optionalConfirmFlag },
     handler: async (args, client) => {
       requireConfirmIfOverwrite(args, "kros_proforma_invoice_create overwrite");
@@ -151,6 +152,7 @@ export const documentTools: ToolDefinition[] = [
     title: "Upload proforma invoices in batch",
     description: `Uploads up to 100 proforma invoices (POST /api/proforma-invoices/batch). ${ASYNC_202_NOTE} Overwrite requires confirm: true.`,
     endpoint: "POST /api/proforma-invoices/batch",
+    annotations: { destructiveHint: true },
     inputSchema: { data: documentList, confirm: optionalConfirmFlag },
     handler: async (args, client) => {
       requireConfirmIfOverwrite(args, "kros_proforma_invoices_batch overwrite");
@@ -223,6 +225,7 @@ export const documentTools: ToolDefinition[] = [
     description:
       `Uploads one received order (POST /api/received-orders). ${ASYNC_202_NOTE} Overwrite by documentNumber requires confirm: true.`,
     endpoint: "POST /api/received-orders",
+    annotations: { destructiveHint: true },
     inputSchema: { data: documentData, confirm: optionalConfirmFlag },
     handler: async (args, client) => {
       requireConfirmIfOverwrite(args, "kros_received_order_create overwrite");
@@ -234,6 +237,7 @@ export const documentTools: ToolDefinition[] = [
     title: "Upload received orders in batch",
     description: `Uploads up to 100 received orders (POST /api/received-orders/batch). ${ASYNC_202_NOTE} Overwrite requires confirm: true.`,
     endpoint: "POST /api/received-orders/batch",
+    annotations: { destructiveHint: true },
     inputSchema: { data: documentList, confirm: optionalConfirmFlag },
     handler: async (args, client) => {
       requireConfirmIfOverwrite(args, "kros_received_orders_batch overwrite");
@@ -312,6 +316,7 @@ export const documentTools: ToolDefinition[] = [
       `Uploads up to 100 delivery notes (POST /api/delivery-notes/batch). ${ASYNC_202_NOTE} ` +
       "Batch upload can overwrite an existing document with the same number and requires confirm: true in that case. Limited to 3 req/s.",
     endpoint: "POST /api/delivery-notes/batch",
+    annotations: { destructiveHint: true },
     inputSchema: { data: documentList, confirm: optionalConfirmFlag },
     handler: async (args, client) => {
       requireConfirmIfOverwrite(args, "kros_delivery_notes_batch overwrite");

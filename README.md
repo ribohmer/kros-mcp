@@ -9,7 +9,7 @@ Two transports are supported:
 - **Remote HTTPS** (`https://kros-mcp.rbh.sk/mcp`) — stateless Streamable HTTP, zero token storage, Marketplace-ready.
 - **Local stdio** — process transport for desktop MCP clients.
 
-**Default mode is read-only.** Write tools register only when writes are enabled (`KROS_ALLOW_WRITE=1` / `true` for stdio, or `X-KROS-Allow-Write: 1` / `true` for remote HTTPS). Destructive tools register only when writes are enabled **and** destructive access is enabled (`KROS_ALLOW_DESTRUCTIVE` or `X-KROS-Allow-Destructive`). Sending an invoice, overwriting a document, replacing an expense and replacing an attachment also require `confirm: true`.
+**Default mode is read-only.** Write tools register only when writes are enabled (`KROS_ALLOW_WRITE=1` / `true` for stdio, or `X-KROS-Allow-Write: 1` / `true` for remote HTTPS). Destructive tools register only when writes are enabled **and** destructive access is enabled (`KROS_ALLOW_DESTRUCTIVE` or `X-KROS-Allow-Destructive`). Sending an invoice (`kros_invoice_send` or `options.send: true` on create/batch), overwriting a document, replacing an expense and replacing an attachment also require `confirm: true`. Invoice send-on-save also requires destructive mode.
 
 ## Slovenčina / Slovak overview
 
@@ -95,7 +95,7 @@ npm run build
 HOST=0.0.0.0 PORT=8080 npm run start:http
 ```
 
-`GET /health` returns `{ "status": "ok", "service": "kros-mcp", "version": "0.1.0" }`. `POST /mcp` is the only MCP method; other methods return 405. Request bodies are capped at 1 MiB.
+`GET /health` returns `{ "status": "ok", "service": "kros-mcp", "version": "0.1.0" }`. `POST /mcp` is the only MCP method; other methods return 405. Request bodies are capped at **16 MiB** (`16777216` bytes) so a 10 MB attachment can be uploaded as base64 (`contentBase64` plus the JSON-RPC envelope). Oversized bodies return HTTP 413. The server counts streamed bytes and closes the request on overflow, including when `Content-Length` is missing or understated.
 
 Marketplace / Grok Bot plugin config lives in `.cursor-plugin/plugin.json` and `mcp.json`.
 
@@ -112,7 +112,9 @@ The image runs as a non-root user and starts `dist/http.js` on port 8080.
 
 - Leave both allow flags unset on a production company unless you intend to change it.
 - `kros_invoice_send` refuses to run unless `confirm` is `true`. The refusal happens before any HTTP request.
-- Creating or batching issued documents with a `documentNumber` can overwrite an existing unlocked document (same number + numbering sequence). Those calls also require `confirm: true`.
+- `kros_invoice_create` and `kros_invoices_batch` with `options.send: true` require **both** destructive mode (`KROS_ALLOW_DESTRUCTIVE=1` / `X-KROS-Allow-Destructive: 1`) **and** `confirm: true` before any HTTP request.
+- Creating or batching issued documents with a `documentNumber` can overwrite an existing unlocked document (same number + numbering sequence). Those calls also require `confirm: true`. Key detection is case-insensitive and ignores `_`/`-`, and non-camelCase spellings such as `DocumentNumber`, `document_number` or `options.Send` are rejected.
+- Binary downloads (PDF, XML, attachments) are capped at 25 MiB so an unexpectedly large response cannot exhaust process memory.
 - `kros_expense_update` replaces the whole expense and requires `confirm: true`.
 - `kros_attachment_upload` replaces an existing attachment with the same filename and requires `confirm: true`.
 - Many writes return **202 Accepted** with a `requestId`. Acceptance is not success; the real result arrives later by webhook.
@@ -198,7 +200,7 @@ PDF, Peppol BIS3 XML and binary attachments are returned as a short text summary
 | `kros_issue_create` | `POST /api/movements/issues/single` |
 | `kros_attachment_upload` | `POST /api/attachments/{evidence}/{documentId}` (`confirm: true`, max 10 MB) |
 
-Write tools are annotated `readOnlyHint: false`, `destructiveHint: false`. Disabled write tools are not registered and do not appear in `tools/list`.
+Write tools are annotated `readOnlyHint: false`. Tools that can overwrite an existing document, expense or attachment (`kros_invoice_create`, `kros_invoices_batch`, proforma/order/delivery-note overwrite paths, `kros_expense_update`, `kros_attachment_upload`) set `destructiveHint: true`. Other write tools keep `destructiveHint: false`. Disabled write tools are not registered and do not appear in `tools/list`.
 
 ### Destructive (`KROS_ALLOW_WRITE=1` and `KROS_ALLOW_DESTRUCTIVE=1`) — 1 tool
 

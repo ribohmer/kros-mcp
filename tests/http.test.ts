@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { startHttpServer, type HttpServerHandle } from "../src/http.js";
+import { MAX_REQUEST_BODY_BYTES, startHttpServer, type HttpServerHandle } from "../src/http.js";
 
 const TOKEN = "http-test-token";
 
@@ -165,10 +165,27 @@ describe("HTTP transport", () => {
     });
   });
 
-  it("rejects oversized POST bodies", async () => {
+  it("accepts a JSON body larger than 1 MiB and smaller than the 16 MiB cap", async () => {
     const { fetchImpl } = mockFetch();
     await withServer(fetchImpl, async (handle) => {
       const body = "x".repeat(1_048_577);
+      const res = await fetch(`http://127.0.0.1:${handle.port}/mcp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body,
+      });
+      expect(res.status).not.toBe(413);
+      expect(res.status).toBe(400);
+    });
+  });
+
+  it("rejects oversized POST bodies", async () => {
+    const { fetchImpl } = mockFetch();
+    await withServer(fetchImpl, async (handle) => {
+      const body = "x".repeat(MAX_REQUEST_BODY_BYTES + 1);
       const res = await fetch(`http://127.0.0.1:${handle.port}/mcp`, {
         method: "POST",
         headers: {

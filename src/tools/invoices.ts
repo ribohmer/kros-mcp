@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { pathSegment } from "../client.js";
+import { pathSegment, type KrosClient } from "../client.js";
 import {
   ASYNC_202_NOTE,
   confirmFlag,
@@ -14,8 +14,10 @@ import {
   requestOptions,
   requireConfirm,
   requireConfirmIfOverwrite,
+  wantsSend,
   wrapAccepted,
 } from "./common.js";
+import { KrosConfigError } from "../errors.js";
 import { defineDestructiveTool, defineReadTool, defineWriteTool, type ToolDefinition } from "./types.js";
 
 const invoiceListQuery = [
@@ -35,6 +37,15 @@ const invoiceListQuery = [
   "Top",
   "Skip",
 ] as const;
+
+function requireDestructiveSend(args: Record<string, unknown>, client: KrosClient, action: string): void {
+  if (!wantsSend(args.options)) return;
+  if (!client.allowsDestructive()) {
+    throw new KrosConfigError(
+      `Refusing ${action}: sending an invoice requires destructive mode enabled (KROS_ALLOW_DESTRUCTIVE=1 or X-KROS-Allow-Destructive: 1) plus confirm: true.`,
+    );
+  }
+}
 
 const invoiceReportId = z
   .union([z.literal(17), z.literal(19), z.literal(101), z.literal("17"), z.literal("19"), z.literal("101")])
@@ -120,10 +131,12 @@ export const invoiceTools: ToolDefinition[] = [
     description:
       `Uploads one issued invoice (POST /api/invoices). ${ASYNC_202_NOTE} ` +
       "If documentNumber + numberingSequence already exist, KROS overwrites the unlocked document; that path requires confirm: true. " +
-      "options.send: true also sends the invoice and requires confirm: true. Required invoice fields include issueDate and vatPayerType.",
+      "options.send: true also sends the invoice and requires destructive mode plus confirm: true. Required invoice fields include issueDate and vatPayerType.",
     endpoint: "POST /api/invoices",
+    annotations: { destructiveHint: true },
     inputSchema: { data: documentData, options: requestOptions, confirm: optionalConfirmFlag },
     handler: async (args, client) => {
+      requireDestructiveSend(args, client, "kros_invoice_create");
       requireConfirmIfOverwrite(args, "kros_invoice_create overwrite or send");
       return wrapAccepted(await client.post("/api/invoices", { data: args.data, ...(args.options ? { options: args.options } : {}) }));
     },
@@ -133,10 +146,13 @@ export const invoiceTools: ToolDefinition[] = [
     title: "Upload invoices in batch",
     description:
       `Uploads up to 100 invoices (POST /api/invoices/batch). ${ASYNC_202_NOTE} ` +
-      "Any item with documentNumber can overwrite an existing document and requires confirm: true.",
+      "Any item with documentNumber can overwrite an existing document and requires confirm: true. " +
+      "options.send: true also sends the invoices and requires destructive mode plus confirm: true.",
     endpoint: "POST /api/invoices/batch",
+    annotations: { destructiveHint: true },
     inputSchema: { data: documentList, options: requestOptions, confirm: optionalConfirmFlag },
     handler: async (args, client) => {
+      requireDestructiveSend(args, client, "kros_invoices_batch");
       requireConfirmIfOverwrite(args, "kros_invoices_batch overwrite or send");
       return wrapAccepted(await client.post("/api/invoices/batch", { data: args.data, ...(args.options ? { options: args.options } : {}) }));
     },
